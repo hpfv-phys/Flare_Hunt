@@ -148,21 +148,27 @@ class FlareHunt:
             self.trend_large.append(np.concatenate(tr))
             self.flux_detrended.append(np.concatenate(fl))
 
-    # --- detecção ---
-    def _detect_candidates(self, f, time_arr, sigma_det, sigma_low, snr_threshold,
-                           min_consecutive, check_shape, gap_factor, gap_buffer_factor):
+    # --- detecção separada (Custom vs Davenport) ---
+    def _detect_candidates_custom(self, f, time_arr, sigma_det, sigma_low, snr_threshold,
+                                   min_consecutive, check_shape, gap_factor, gap_buffer_factor):
         dt = np.nanmedian(np.diff(time_arr))
         res = self._residual(f, dt)
         em = self._edge_mask(time_arr, dt, gap_factor, gap_buffer_factor)
         _, med, std = sigma_clipped_stats(res, sigma=3.0, maxiters=10)
-        thr_det, thr_high, thr_low = sigma_det*std, snr_threshold*std, sigma_low*std
+        
+        s_det = 3.0 if sigma_det is None else sigma_det
+        s_high = 3.0 if snr_threshold is None else snr_threshold
+        s_low = 2.0 if sigma_low is None else sigma_low
+        min_c = 3 if min_consecutive is None else min_consecutive
+
+        thr_det, thr_high, thr_low = s_det * std, s_high * std, s_low * std
         peaks, s_list, e_list = [], [], []
         i, n = 0, len(f)
-        while i < n - (min_consecutive - 1):
-            seg = res[i:i+min_consecutive]
+        while i < n - (min_c - 1):
+            seg = res[i:i+min_c]
             if (not em[i] and np.all(seg > thr_det)
-                    and not np.any(em[i:i+min_consecutive])):
-                te = i + min_consecutive
+                    and not np.any(em[i:i+min_c])):
+                te = i + min_c
                 while te < n and res[te] > thr_low and not em[te]: te += 1
                 s = i
                 while s > 0 and res[s-1] > thr_low and not em[s-1]: s -= 1
@@ -176,8 +182,52 @@ class FlareHunt:
                  "residual": res, "dt_median": dt, "n": n}
         return np.array(peaks, dtype=int), s_list, e_list, stats
 
-    def _detect(self, method="custom", sigma_det=3.0, sigma_low=2.0,
-                snr_threshold=3.0, min_consecutive=3, check_shape=True,
+    def _detect_candidates_davenport(self, f, time_arr, sigma_det, sigma_low, snr_threshold,
+                                      min_consecutive, check_shape, gap_factor, gap_buffer_factor):
+        dt = np.nanmedian(np.diff(time_arr))
+        res = self._residual(f, dt)
+        em = self._edge_mask(time_arr, dt, gap_factor, gap_buffer_factor)
+        _, med, std = sigma_clipped_stats(res, sigma=3.0, maxiters=10)
+        
+        s_det = 2.5 if sigma_det is None else sigma_det
+        s_high = 2.5 if snr_threshold is None else snr_threshold
+        s_low = 1.5 if sigma_low is None else sigma_low
+        min_c = 2 if min_consecutive is None else min_consecutive
+
+        thr_det, thr_high, thr_low = s_det * std, s_high * std, s_low * std
+        peaks, s_list, e_list = [], [], []
+        i, n = 0, len(f)
+        while i < n - (min_c - 1):
+            seg = res[i:i+min_c]
+            if (not em[i] and np.all(seg > thr_det)
+                    and not np.any(em[i:i+min_c])):
+                te = i + min_c
+                while te < n and res[te] > thr_low and not em[te]: te += 1
+                s = i
+                while s > 0 and res[s-1] > thr_low and not em[s-1]: s -= 1
+                p = s + np.argmax(res[s:te])
+                if res[p] > thr_high:
+                    peaks.append(p); s_list.append(s); e_list.append(te-1)
+                i = te
+            else: i += 1
+
+        if len(peaks) > 1:
+            mp, ms, me = [peaks[0]], [s_list[0]], [e_list[0]]
+            for p, s, e in zip(peaks[1:], s_list[1:], e_list[1:]):
+                if s - me[-1] <= 2:
+                    me[-1] = e
+                    if res[p] > res[mp[-1]]:
+                        mp[-1] = p
+                else:
+                    mp.append(p); ms.append(s); me.append(e)
+            peaks, s_list, e_list = np.array(mp, dtype=int), ms, me
+
+        stats = {"median": med, "sigma": std, "thr_high": thr_high, "thr_low": thr_low,
+                 "residual": res, "dt_median": dt, "n": n}
+        return np.array(peaks, dtype=int), s_list, e_list, stats
+
+    def _detect(self, method="custom", sigma_det=None, sigma_low=None,
+                snr_threshold=None, min_consecutive=None, check_shape=True,
                 gap_factor=5, gap_buffer_factor=5, fwhm_tail_factor=6.0,
                 padding_cadences=5):
         self.method = method
@@ -185,15 +235,23 @@ class FlareHunt:
         self.median, self.sigma, self.threshold_high, self.threshold_low = [], [], [], []
         total = 0
         for f, t in zip(self.flux_detrended, self.time):
-            peaks, s_list, e_list, stats = self._detect_candidates(
-                f, t, sigma_det, sigma_low, snr_threshold,
-                min_consecutive, check_shape, gap_factor, gap_buffer_factor)
+            if method == "custom":
+                peaks, s_list, e_list, stats = self._detect_candidates_custom(
+                    f, t, sigma_det, sigma_low, snr_threshold,
+                    min_consecutive, check_shape, gap_factor, gap_buffer_factor)
+            elif method == "davenport":
+                peaks, s_list, e_list, stats = self._detect_candidates_davenport(
+                    f, t, sigma_det, sigma_low, snr_threshold,
+                    min_consecutive, check_shape, gap_factor, gap_buffer_factor)
+            else:
+                raise ValueError("O método deve ser 'custom' ou 'davenport'.")
+
             total += len(peaks)
             self.median.append(stats["median"]); self.sigma.append(stats["sigma"])
             self.threshold_high.append(stats["thr_high"]); self.threshold_low.append(stats["thr_low"])
             res, dt, n = stats["residual"], stats["dt_median"], stats["n"]
             em = self._edge_mask(t, dt, gap_factor, gap_buffer_factor)
-            thr_low = sigma_low * stats["sigma"]
+            thr_low = stats["thr_low"]
             ranges, pranges = [], []
             for p, s in zip(peaks, s_list):
                 _, e = self._range_for_peak(t, res, em, p, dt, thr_low,
@@ -216,7 +274,6 @@ class FlareHunt:
         if bad: raise TypeError(f"Parâmetro(s) inesperado(s): {bad}")
         self._detect(method=method, **kwargs)
 
-    # --- plots de detecção ---
     def plot_flares(self, figsize=(14, 6)):
         if self.id_flares is None:
             raise ValueError("Execute detect_flares() primeiro.")
@@ -252,7 +309,6 @@ class FlareHunt:
             plt.tight_layout(rect=[0, 0.05, 1, 1])
             plt.show()
 
-    # --- zoom ---
     def _flare_zoom_plot(self, sector, exposition, desired_peak, flare_duration_hours,
                          object_name, mode, fwhm_tail_factor=6.0, figsize=(14,6)):
         if self.id_flares is None: raise ValueError("Execute detect_flares() primeiro.")
@@ -261,7 +317,6 @@ class FlareHunt:
         peaks = self.id_flares[idx]
         if len(peaks) == 0: print("Nenhuma erupção detectada nesta curva."); return
 
-        # seleciona pico por ED
         from scipy.integrate import trapezoid
         eds = []
         for p in peaks:
@@ -328,14 +383,13 @@ class FlareHunt:
                               object_name, mode=method, fwhm_tail_factor=fwhm_tail_factor,
                               figsize=(10,6))
 
-    # --- dados + tabela ---
     def get_all_flares_data(self, sector=None, exposition=None, method=None,
-                            sigma_det=None, sigma_low=None, snr_threshold=None,
-                            min_consecutive=None, check_shape=True,
-                            gap_factor=5, gap_buffer_factor=5, fwhm_tail_factor=6.0):
-        from scipy.integrate import trapezoid
-        method = self._resolve_method(method)
-        if self.id_flares is None:
+                                sigma_det=None, sigma_low=None, snr_threshold=None,
+                                min_consecutive=None, check_shape=True,
+                                gap_factor=5, gap_buffer_factor=5, fwhm_tail_factor=6.0):
+            from scipy.integrate import trapezoid
+            method = self._resolve_method(method)
+            
             det_kwargs = dict(snr_threshold=snr_threshold, sigma_det=sigma_det,
                               sigma_low=sigma_low, min_consecutive=min_consecutive,
                               check_shape=check_shape, gap_factor=gap_factor,
@@ -343,29 +397,30 @@ class FlareHunt:
             if method == "davenport":
                 det_kwargs["fwhm_tail_factor"] = fwhm_tail_factor
             self.detect_flares(method=method, **det_kwargs)
-        out = []
-        for i in range(len(self.time)):
-            if sector is not None and self.sector[i] != sector: continue
-            if exposition is not None and (self.exposition[i] is None
-                    or abs(self.exposition[i]-exposition) > 1): continue
-            t, f, res, em, dt, std = self._prepare_curve(i, gap_factor, gap_buffer_factor)
-            peaks = self.id_flares[i]
-            if len(peaks) == 0: continue
-            thr_low = sigma_low * std
-            for fid, p in enumerate(peaks, 1):
-                s, e = self._range_for_peak(t, res, em, p, dt, thr_low,
-                                            method, fwhm_tail_factor)
-                ft, fr = t[s:e+1], res[s:e+1]
-                ed = trapezoid(fr, ft) if len(ft) > 1 else 0.0
-                out.append({"sector": self.sector[i], "exposition": self.exposition[i],
-                            "flare_id": fid, "time_peak": float(t[p]),
-                            "amplitude": float(f[p]-1.0),
-                            "duration": float(t[e]-t[s]),
-                            "rise_time": float(t[p]-t[s]),
-                            "decay_time": float(t[e]-t[p]),
-                            "ed_seconds": float(ed*24*3600), "method": method})
-        out.sort(key=lambda x: x["amplitude"], reverse=True)
-        return out
+    
+            out = []
+            for i in range(len(self.time)):
+                if sector is not None and self.sector[i] != sector: continue
+                if exposition is not None and (self.exposition[i] is None
+                        or abs(self.exposition[i]-exposition) > 1): continue
+                t, f, res, em, dt, std = self._prepare_curve(i, gap_factor, gap_buffer_factor)
+                peaks = self.id_flares[i]
+                if len(peaks) == 0: continue
+                thr_low = self.threshold_low[i] if len(self.threshold_low) > i else (sigma_low or 2.0) * std
+                for fid, p in enumerate(peaks, 1):
+                    s, e = self._range_for_peak(t, res, em, p, dt, thr_low,
+                                                method, fwhm_tail_factor)
+                    ft, fr = t[s:e+1], res[s:e+1]
+                    ed = trapezoid(fr, ft) if len(ft) > 1 else 0.0
+                    out.append({"sector": self.sector[i], "exposition": self.exposition[i],
+                                "flare_id": fid, "time_peak": float(t[p]),
+                                "amplitude": float(f[p]-1.0),
+                                "duration": float(t[e]-t[s]),
+                                "rise_time": float(t[p]-t[s]),
+                                "decay_time": float(t[e]-t[p]),
+                                "ed_seconds": float(ed*24*3600), "method": method})
+            out.sort(key=lambda x: x["amplitude"], reverse=True)
+            return out
 
     @staticmethod
     def _add_time_minutes(df):
@@ -404,7 +459,6 @@ class FlareHunt:
                                  snr_threshold=None, sigma_det=None, sigma_low=None,
                                  min_consecutive=None, R_star_solar=0.82,
                                  T_eff=3665, T_flare=9000, **kwargs):
-        """Compara as distribuições das propriedades das erupções entre os métodos."""
         flares = []
         for detection_method in ("custom", "davenport"):
             flares.extend(self.get_all_flares_data(
@@ -414,11 +468,13 @@ class FlareHunt:
         if not flares: print("Nenhuma erupção detectada."); return
         df = self._add_time_minutes(pd.DataFrame(flares))
         df = FlareEnergyCalculator(R_star_solar, T_eff, T_flare).calculate_energies(df)
+        
         fig, axes = plt.subplots(2, 2, figsize=(14,6))
         data = [(df['log_energy'],'Logaritmo da energia','Log$_{10}$ Energia [erg]'),
                 (df['duration_min'],'Duração total','Duração [minutos]'),
                 (df['rise_time_min'],'Tempo de subida','Tempo de subida [minutos]'),
                 (df['decay_time_min'],'Tempo de decaimento','Tempo de decaimento [minutos]')]
+        
         for ax, (d, title, xlabel) in zip(axes.flat, data):
             method_data = []
             colors = {"custom": "darkorange", "davenport": "mediumpurple"}
@@ -432,8 +488,27 @@ class FlareHunt:
             if not method_data:
                 ax.text(0.5, 0.5, 'Sem dados válidos', transform=ax.transAxes,
                         ha='center', va='center'); continue
-            bins = np.histogram_bin_edges(
-                np.concatenate([values for values, _, _, _ in method_data]), bins=15)
+            
+            # --- Configuração exata de bins por métrica ---
+            if "energia" in title.lower():
+                # Log de energia: fixo de 31 a 35 com bins de 0.25
+                bins = np.arange(31.0, 35.001, 0.25)
+            elif "subida" in title.lower():
+                # Tempo de subida: bins de 2.5 em 2.5 minutos
+                all_vals = np.concatenate([values for values, _, _, _ in method_data])
+                max_val = np.max(all_vals) if len(all_vals) > 0 else 2.5
+                end = np.ceil(max_val / 2.5) * 2.5
+                if end == 0: end = 2.5
+                bins = np.arange(0.0, end + 2.5, 2.5)
+            else:
+                # Duração total e Tempo de decaimento: bins de 25 em 25 minutos
+                all_vals = np.concatenate([values for values, _, _, _ in method_data])
+                max_val = np.max(all_vals) if len(all_vals) > 0 else 25.0
+                end = np.ceil(max_val / 25.0) * 25.0
+                if end == 0: end = 25.0
+                bins = np.arange(0.0, end + 25.0, 25.0)
+            # ---------------------------------------------
+            
             for values, label, method_color, detection_method in method_data:
                 if detection_method == "custom":
                     ax.hist(values, bins=bins, color=method_color, alpha=0.7,
@@ -446,12 +521,12 @@ class FlareHunt:
             ax.set_xlabel(xlabel, fontsize=11); ax.set_ylabel('Número de erupções', fontsize=11)
             ax.grid(axis='y', ls='--', alpha=0.3)
             ax.yaxis.set_major_locator(MaxNLocator(integer=True)); ax.legend(fontsize=9)
+            
         s_txt = f"Setor {sector}" if sector else "Todos os setores"
         e_txt = f"({exposition}s)" if exposition else ""
         plt.suptitle(f'Distribuição das propriedades das erupções - {s_txt} {e_txt}',
                      fontsize=14, y=1.02)
         plt.tight_layout(); plt.show()
-
 
 class FlareEnergyCalculator:
     def __init__(self, R_star_solar=1.0, T_eff=3665, T_flare=9000, bandpass_nm=None):
