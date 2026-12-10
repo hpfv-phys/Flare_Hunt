@@ -1,3 +1,7 @@
+import warnings
+# Filter userwarning coming from Oktopus, since it's no longer needed
+warnings.filterwarnings("ignore", category=UserWarning, module="lightkurve")
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
