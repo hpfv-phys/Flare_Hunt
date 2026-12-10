@@ -4,8 +4,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Data Source](https://img.shields.io/badge/Data-NASA%20TESS%20%7C%20MAST-informational.svg)](https://archive.stsci.edu/)
 
-> **Academic Context:** This project was developed as part of an **Undergraduate Research Project**, focusing on astronomical time-series analysis and stellar magnetic activity using space-based photometry.
-
+> **Academic Context:** This project was developed as part of an **Undergraduate Research Project**, focusing on astronomical time-series analysis and stellar magnetic activity using space-based photometry. It was originally in a group repository, and soon migrated into a personal repository.
 **FlareHunt** is an object-oriented Python toolkit for preprocessing light curves, removing long-term stellar variability, detecting stellar flare candidates, and estimating flare durations, equivalent durations, and bolometric energies. It is demonstrated using photometric observations of the young active M-dwarf **AU Mic (TIC 441420236)** from NASA's **Transiting Exoplanet Survey Satellite (TESS)**.
 
 ---
