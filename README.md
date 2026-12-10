@@ -107,16 +107,16 @@ In the reference run on AU Mic (TESS Sectors 1 and 27), `FlareHunt` detects flar
 > **How to add your images:** Save plots from `Stellar_Flares.ipynb` into an `assets/` folder in your repository (for example using `plt.savefig("assets/flare_zoom.png", dpi=300, bbox_inches="tight")` before `plt.show()`), commit `assets/`, and keep the image links below.
 
 ### Savitzky–Golay Trend & Detrending
-![Savitzky–Golay Trend Overlay](assets/trend.png)
+![Savitzky–Golay Trend Overlay](Assets/trend.png)
 
 ### Residual Light Curve & Detected Peaks
-![Detected Flares on Residual Light Curve](assets/flares.png)
+![Detected Flares on Residual Light Curve](Assets/flares.png)
 
 ### Single-Flare Zoom & Integrated Window
-![Flare Zoom and Integrated Area](assets/area.png)
+![Flare Zoom and Integrated Area](Assets/area.png)
 
 ### Distribution of Flare Properties (`custom` vs. `davenport`)
-![Distribution of Flare Properties](assets/distribution.png)
+![Distribution of Flare Properties](Assets/distributions.png)
 
 ---
 
